@@ -9,9 +9,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="도연·상휘 소비로그" />
   <title>도연·상휘 소비로그</title>
-  <!-- PWA / Home Screen Icon -->
+  <!-- PWA Manifest & Home Screen Icons -->
+  <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Crect x='16' y='20' width='32' height='24' rx='6' fill='none' stroke='%23ffffff' stroke-width='3.5'/%3E%3Ccircle cx='39' cy='32' r='2.5' fill='%23ffffff'/%3E%3C/svg%3E" />
-  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' rx='40' fill='%234f46e5'/%3E%3Crect x='42' y='54' width='96' height='72' rx='16' fill='none' stroke='%23ffffff' stroke-width='10'/%3E%3Ccircle cx='112' cy='90' r='7' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png" />
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -284,8 +285,11 @@
       checklistEditOwner: null,
       checklistCollapsed: false,
       fbStatus: 'local',
-      fbUserEmail: ''
+      fbUserEmail: '',
+      canInstallPwa: false,
+      pwaBannerDismissed: false
     };
+    let deferredInstallPrompt = null;
 
     /* =========================================================================
        [3] UTILITIES
@@ -770,6 +774,25 @@
         `;
         main.prepend(banner);
         banner.querySelector('#btnBannerGoogleLogin').onclick = doGoogleLogin;
+      }
+
+      // Show 1-tap PWA Install banner when browser confirms full app installability
+      const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      if (ui.canInstallPwa && !ui.pwaBannerDismissed && !isStandalone) {
+        const pwaBanner = document.createElement('div');
+        pwaBanner.className = 'mb-4 p-3.5 rounded-2xl bg-emerald-600 text-white shadow-sm flex items-center justify-between gap-3 flex-wrap';
+        pwaBanner.innerHTML = `
+          <div class="text-xs sm:text-sm font-bold leading-snug">
+            📲 주소창 없는 전용 앱으로 설치할 수 있습니다! <span class="font-normal opacity-90 block sm:inline">홈 화면·바탕화면에 아이콘이 추가됩니다.</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="btnBannerInstallPwa" class="px-4 py-2 rounded-xl bg-white text-emerald-700 hover:bg-emerald-50 text-xs font-extrabold shadow-xs transition">앱 설치</button>
+            <button id="btnBannerClosePwa" class="px-2.5 py-2 rounded-xl bg-emerald-700/60 hover:bg-emerald-700 text-white text-xs font-bold transition">닫기</button>
+          </div>
+        `;
+        main.prepend(pwaBanner);
+        pwaBanner.querySelector('#btnBannerInstallPwa').onclick = triggerPwaInstall;
+        pwaBanner.querySelector('#btnBannerClosePwa').onclick = () => { ui.pwaBannerDismissed = true; renderApp(); };
       }
     }
 
@@ -3151,6 +3174,29 @@
                     <button type="button" id="btnSaveGem" class="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-bold">API 키 저장</button>
                   </div>
 
+                  <div class="p-4 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <span class="text-sm font-bold text-indigo-950">📲 진짜 앱 설치 (PWA 파일 4종)</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10.5px] font-bold ${(window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone) ? 'bg-emerald-100 text-emerald-700' : 'bg-white text-slate-600 border border-slate-200'}">
+                        ${(window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone) ? '전용 앱 모드로 실행 중 ✓' : '브라우저 모드'}
+                      </span>
+                    </div>
+                    <p class="text-[11.5px] text-slate-600 leading-relaxed">
+                      아래 4개 파일을 내려받아 GitHub 저장소에 <strong>index.html과 같은 폴더</strong>에 함께 올려두면, 갤럭시·아이폰·PC에서 주소창 없는 진짜 앱으로 설치됩니다.
+                    </p>
+                    ${ui.canInstallPwa ? `
+                      <button type="button" id="btnSettingInstallPwa" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs">
+                        📲 지금 바로 전용 앱으로 설치하기
+                      </button>
+                    ` : ''}
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      <button type="button" id="btnDlManifest" class="px-2.5 py-2 rounded-xl bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-700 font-bold text-[11px]">1. manifest.json</button>
+                      <button type="button" id="btnDlSw" class="px-2.5 py-2 rounded-xl bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-700 font-bold text-[11px]">2. sw.js</button>
+                      <button type="button" id="btnDlIcon192" class="px-2.5 py-2 rounded-xl bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-700 font-bold text-[11px]">3. icon-192.png</button>
+                      <button type="button" id="btnDlIcon512" class="px-2.5 py-2 rounded-xl bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-700 font-bold text-[11px]">4. icon-512.png</button>
+                    </div>
+                  </div>
+
                   <div class="p-4 rounded-xl border border-slate-200 space-y-2.5">
                     <div class="text-sm font-bold text-slate-800">💾 엑셀 내보내기 · JSON 백업/복원</div>
                     <div class="flex flex-wrap gap-2">
@@ -3262,6 +3308,12 @@
             persistState(); showToast('Gemini API 설정이 저장되었습니다.', 'success');
           };
 
+          root.querySelector('#btnSettingInstallPwa')?.addEventListener('click', triggerPwaInstall);
+          root.querySelector('#btnDlManifest')?.addEventListener('click', downloadPwaManifest);
+          root.querySelector('#btnDlSw')?.addEventListener('click', downloadPwaSw);
+          root.querySelector('#btnDlIcon192')?.addEventListener('click', () => downloadPwaIcon(192));
+          root.querySelector('#btnDlIcon512')?.addEventListener('click', () => downloadPwaIcon(512));
+
           root.querySelector('#btnExpCsv').onclick = () => {
             const list = getMonthTransactions();
             if (!list.length) { showToast('내보낼 이번 달 내역이 없습니다.', 'error'); return; }
@@ -3320,6 +3372,159 @@
     document.querySelectorAll('.user-switch-btn').forEach(btn => {
       btn.onclick = () => { ui.activeUser = btn.dataset.setUser; ui.cardPerfOwner = ui.activeUser; renderApp(); };
     });
+
+    /* =========================================================================
+       [18] PWA INSTALL PROMPT, SERVICE WORKER & PACKAGE DOWNLOAD HELPERS
+       ========================================================================= */
+    function downloadBlobFile(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function downloadPwaManifest() {
+      const manifest = {
+        name: '도연·상휘 소비로그',
+        short_name: '소비로그',
+        description: '도연·상휘 부부 공용 실시간 가계부 및 용돈 관리 앱',
+        start_url: './',
+        scope: './',
+        display: 'standalone',
+        orientation: 'portrait-primary',
+        background_color: '#f4f6fa',
+        theme_color: '#4f46e5',
+        icons: [
+          { src: './icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+          { src: './icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+        ]
+      };
+      downloadBlobFile(new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/manifest+json;charset=utf-8' }), 'manifest.json');
+      showToast('manifest.json 파일이 저장되었습니다.', 'success');
+    }
+
+    function downloadPwaSw() {
+      const swCode = [
+        "const CACHE_NAME = 'dohwilog-pwa-v1';",
+        "self.addEventListener('install', () => { self.skipWaiting(); });",
+        "self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });",
+        "self.addEventListener('fetch', (e) => {",
+        "  if (e.request.method !== 'GET') return;",
+        "  const url = new URL(e.request.url);",
+        "  if (url.origin !== self.location.origin) return;",
+        "  e.respondWith(",
+        "    fetch(e.request).then((res) => {",
+        "      const copy = res.clone();",
+        "      caches.open(CACHE_NAME).then((c) => c.put(e.request, copy)).catch(() => {});",
+        "      return res;",
+        "    }).catch(() => caches.match(e.request))",
+        "  );",
+        "});"
+      ].join('\n');
+      downloadBlobFile(new Blob([swCode], { type: 'application/javascript;charset=utf-8' }), 'sw.js');
+      showToast('sw.js 파일이 저장되었습니다.', 'success');
+    }
+
+    function drawRoundedRectPath(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function downloadPwaIcon(size) {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+
+        // Full-bleed indigo gradient background (optimal for Android maskable & iOS icons)
+        const grad = ctx.createLinearGradient(0, 0, size, size);
+        grad.addColorStop(0, '#4f46e5');
+        grad.addColorStop(1, '#3730a3');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+
+        // Crisp wallet icon centered inside the 60% safe zone
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = size * 0.055;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        const wx = size * 0.22;
+        const wy = size * 0.29;
+        const ww = size * 0.56;
+        const wh = size * 0.42;
+        drawRoundedRectPath(ctx, wx, wy, ww, wh, size * 0.085);
+        ctx.stroke();
+
+        // Wallet clasp bar & button dot
+        ctx.beginPath();
+        ctx.moveTo(wx + ww * 0.68, wy + wh * 0.5);
+        ctx.lineTo(wx + ww, wy + wh * 0.5);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(wx + ww * 0.72, wy + wh * 0.5, size * 0.036, 0, Math.PI * 2);
+        ctx.fill();
+
+        canvas.toBlob((blob) => {
+          if (!blob) { showToast('아이콘 생성 실패', 'error'); return; }
+          downloadBlobFile(blob, `icon-${size}.png`);
+          showToast(`icon-${size}.png 파일이 저장되었습니다.`, 'success');
+        }, 'image/png');
+      } catch (e) {
+        console.error(e);
+        showToast('아이콘 생성 중 오류가 발생했습니다.', 'error');
+      }
+    }
+
+    async function triggerPwaInstall() {
+      if (!deferredInstallPrompt) {
+        showToast('브라우저 메뉴의 [홈 화면에 추가 / 앱 설치]를 이용해 주세요.', 'info');
+        return;
+      }
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        ui.canInstallPwa = false;
+        deferredInstallPrompt = null;
+        renderApp();
+        showToast('전용 앱 설치가 완료되었습니다!', 'success');
+      }
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      ui.canInstallPwa = true;
+      renderApp();
+    });
+
+    window.addEventListener('appinstalled', () => {
+      ui.canInstallPwa = false;
+      deferredInstallPrompt = null;
+      renderApp();
+      showToast('도연·상휘 소비로그 앱이 설치되었습니다!', 'success');
+    });
+
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
 
     const savedFb = getSavedFbConfig();
     if (savedFb) initFirebase(savedFb);
