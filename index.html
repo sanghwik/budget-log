@@ -118,6 +118,11 @@
           <span class="hidden lg:inline">설정</span>
         </button>
 
+        <button id="btnRefreshApp" class="p-1.5 sm:p-2 min-[900px]:px-3 min-[900px]:py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:scale-95 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition shrink-0" title="최신 버전 · 데이터 새로고침" aria-label="새로고침">
+          <svg id="iconRefreshApp" class="w-4 h-4 text-slate-600 transition-transform" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          <span class="hidden lg:inline">새로고침</span>
+        </button>
+
         <button id="btnQuickAddDesktop" class="hidden min-[900px]:flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition shrink-0">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
           빠른 입력
@@ -3868,6 +3873,43 @@
     /* =========================================================================
        [17] GLOBAL EVENT BINDINGS & INIT
        ========================================================================= */
+    async function refreshAppLatest() {
+      const btn = document.getElementById('btnRefreshApp');
+      const icon = document.getElementById('iconRefreshApp');
+      if (btn) btn.disabled = true;
+      if (icon) icon.classList.add('animate-spin');
+      showToast('최신 버전 및 데이터를 새로고침하는 중...', 'info');
+
+      try {
+        // 진행 중인 클라우드 저장이 있으면 완료될 때까지 잠시 대기
+        let waitCount = 0;
+        while (isWritingCloud && waitCount < 15) {
+          await new Promise(r => setTimeout(r, 100));
+          waitCount++;
+        }
+
+        // PWA 캐시 삭제 및 서비스 워커 업데이트 확인 (아이폰 앱 최신 HTML 반영)
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map(k => caches.delete(k)));
+        }
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(reg => reg.update().catch(() => {})));
+        }
+      } catch (e) {
+        console.warn('Cache refresh warning:', e);
+      }
+
+      if (location.protocol === 'http:' || location.protocol === 'https:') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('v', String(Date.now()));
+        window.location.replace(url.toString());
+      } else {
+        window.location.reload();
+      }
+    }
+
     bindClick('btnPrevMonth', () => { ui.currentMonth = shiftMonth(ui.currentMonth, -1); renderApp(); });
     bindClick('btnNextMonth', () => { ui.currentMonth = shiftMonth(ui.currentMonth, 1); renderApp(); });
     bindClick('currentMonthLabel', openMonthPickerModal);
@@ -3877,6 +3919,7 @@
     bindClick('btnOpenFixed', openFixedModal);
     bindClick('btnOpenCharge', openChargeModal);
     bindClick('btnOpenSettings', () => openSettingsModal('items'));
+    bindClick('btnRefreshApp', refreshAppLatest);
     bindClick('btnSyncStatus', () => {
       if (ui.fbStatus === 'signed_out') doGoogleLogin();
       else openSettingsModal('sync');
