@@ -37,7 +37,8 @@
     }
     .tabular-nums { font-variant-numeric: tabular-nums; }
     .safe-pb { padding-bottom: calc(env(safe-area-inset-bottom) + 0.5rem); }
-    .main-mobile-pb { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+    .main-mobile-pb { padding-bottom: calc(144px + env(safe-area-inset-bottom)); }
+    .fab-mobile { bottom: calc(5.25rem + env(safe-area-inset-bottom)); }
     @media (min-width: 900px) {
       .main-mobile-pb { padding-bottom: 3rem; }
     }
@@ -81,7 +82,10 @@
         <button id="btnPrevMonth" class="w-9 h-8 min-[900px]:w-8 min-[900px]:h-8 flex items-center justify-center rounded-lg hover:bg-white active:bg-white text-slate-600 transition shrink-0" title="이전 달" aria-label="이전 달">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
         </button>
-        <span id="currentMonthLabel" class="px-3 text-sm font-bold text-slate-800 tabular-nums whitespace-nowrap select-none text-center">2026년 12월</span>
+        <button type="button" id="currentMonthLabel" class="px-3 py-1 rounded-lg hover:bg-white active:bg-white text-sm font-bold text-slate-800 tabular-nums whitespace-nowrap select-none flex items-center justify-center gap-1 transition" title="터치하여 원하는 연·월 선택">
+          <span id="currentMonthLabelText">2026년 12월</span>
+          <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+        </button>
         <button id="btnNextMonth" class="w-9 h-8 min-[900px]:w-8 min-[900px]:h-8 flex items-center justify-center rounded-lg hover:bg-white active:bg-white text-slate-600 transition shrink-0" title="다음 달" aria-label="다음 달">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
         </button>
@@ -136,7 +140,7 @@
   <main id="appMain" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 main-mobile-pb"></main>
 
   <!-- Mobile Floating '+' Button -->
-  <button id="btnQuickAddMobile" class="min-[900px]:hidden fixed right-4 bottom-20 z-30 w-14 h-14 rounded-full bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white shadow-lg shadow-indigo-500/30 flex items-center justify-center transition" aria-label="빠른 입력">
+  <button id="btnQuickAddMobile" class="min-[900px]:hidden fixed right-4 fab-mobile z-[35] w-14 h-14 rounded-full bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white shadow-lg shadow-indigo-500/30 flex items-center justify-center transition" aria-label="빠른 입력">
     <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
   </button>
 
@@ -200,7 +204,7 @@
        ========================================================================= */
     const DEFAULT_SETTINGS = {
       geminiApiKey: '',
-      geminiModel: 'gemini-2.5-flash',
+      geminiModel: 'gemini-3-flash-preview',
       incomeTypes: [
         '급여', '네이버포인트 적립', '카드 캐쉬백', '복지포인트', '상품권',
         '결제 후 수금', '온누리', '지역화폐(안양)', '지역화폐(의왕)', '기타'
@@ -278,6 +282,8 @@
       currentMonth: initMonth,
       activeUser: '상휘',
       cardPerfOwner: '상휘',
+      analyticsOwner: 'all',
+      discountViewOwner: 'all',
       ledgerOwnerFilter: 'all',
       ledgerTypeFilter: 'all',
       ledgerViewMode: 'list',
@@ -399,14 +405,12 @@
       if (el) el.onclick = fn;
     }
 
-    /* =========================================================================
-       [4] PERSISTENCE & FIREBASE REALTIME SYNC
-       ========================================================================= */
-    let fbAuth = null;
-    let fbDb = null;
-    let fbUnsub = null;
-    let isRemoteUpdating = false;
-    let saveTimer = null;
+    const DEPRECATED_GEMINI_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite', 'gemini-1.5-flash']);
+    function normalizeGeminiModel(model) {
+      const m = String(model || '').trim();
+      if (!m || DEPRECATED_GEMINI_MODELS.has(m)) return 'gemini-3-flash-preview';
+      return m;
+    }
 
     function loadLocalState() {
       try {
@@ -414,8 +418,10 @@
         if (raw) {
           const p = JSON.parse(raw);
           const def = getDefaultState();
+          const mergedSettings = { ...def.settings, ...(p.settings || {}) };
+          mergedSettings.geminiModel = normalizeGeminiModel(mergedSettings.geminiModel);
           return {
-            settings: { ...def.settings, ...(p.settings || {}) },
+            settings: mergedSettings,
             monthRates: p.monthRates || {},
             transactions: Array.isArray(p.transactions) ? p.transactions : [],
             allowances: Array.isArray(p.allowances) ? p.allowances : [],
@@ -426,6 +432,15 @@
       } catch (e) { console.error(e); }
       return getDefaultState();
     }
+
+    /* =========================================================================
+       [4] FIREBASE REALTIME SYNC & LOCAL PERSISTENCE
+       ========================================================================= */
+    let fbAuth = null;
+    let fbDb = null;
+    let fbUnsub = null;
+    let isRemoteUpdating = false;
+    let saveTimer = null;
 
     function getSavedFbConfig() {
       if (SELF_HOSTED_FIREBASE_CONFIG) return SELF_HOSTED_FIREBASE_CONFIG;
@@ -520,8 +535,10 @@
               if (remote && (remote.updatedAt || 0) >= (state.updatedAt || 0)) {
                 isRemoteUpdating = true;
                 const def = getDefaultState();
+                const mergedSettings = { ...def.settings, ...(remote.settings || {}) };
+                mergedSettings.geminiModel = normalizeGeminiModel(mergedSettings.geminiModel);
                 state = {
-                  settings: { ...def.settings, ...(remote.settings || {}) },
+                  settings: mergedSettings,
                   monthRates: remote.monthRates || {},
                   transactions: Array.isArray(remote.transactions) ? remote.transactions : [],
                   allowances: Array.isArray(remote.allowances) ? remote.allowances : [],
@@ -736,7 +753,8 @@
        [6] MAIN RENDER DISPATCHER
        ========================================================================= */
     function renderApp() {
-      document.getElementById('currentMonthLabel').textContent = monthLabel(ui.currentMonth);
+      const mLabelEl = document.getElementById('currentMonthLabelText');
+      if (mLabelEl) mLabelEl.textContent = monthLabel(ui.currentMonth);
       updateSyncBadge();
 
       document.querySelectorAll('.user-switch-btn').forEach(btn => {
@@ -803,7 +821,9 @@
       const mTxs = getMonthTransactions();
       const totalIncome = mTxs.filter(t => t.type === 'income').reduce((s, t) => s + (Number(t.finalAmount) || 0), 0);
       const totalExpense = mTxs.filter(t => t.type === 'expense').reduce((s, t) => s + (Number(t.finalAmount) || 0), 0);
-      const totalDiscount = mTxs.filter(t => t.type === 'expense').reduce((s, t) => s + (Number(t.discount) || 0), 0);
+      const sangDiscount = mTxs.filter(t => t.type === 'expense' && t.owner === '상휘').reduce((s, t) => s + (Number(t.discount) || 0), 0);
+      const doDiscount = mTxs.filter(t => t.type === 'expense' && t.owner === '도연').reduce((s, t) => s + (Number(t.discount) || 0), 0);
+      const totalDiscount = sangDiscount + doDiscount;
       const net = totalIncome - totalExpense;
 
       const sangAllow = getAllowanceSummary('상휘', ui.currentMonth);
@@ -838,11 +858,15 @@
               <div class="text-[11.5px] text-slate-500 mt-1.5 tabular-nums">수입 ${fmtWon(totalIncome)} · 지출 ${fmtWon(totalExpense)}</div>
             </div>
 
-            <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs">
-              <div class="text-xs font-semibold text-slate-500 mb-1">이번 달 총 지출</div>
+            <button data-goto-analytics="discount" class="text-left bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs hover:border-emerald-300 transition">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-xs font-semibold text-slate-500">이번 달 총 지출 · 할인</span>
+                <span class="text-[11px] font-bold text-emerald-600">할인 상세 →</span>
+              </div>
               <div class="text-2xl font-extrabold tabular-nums text-slate-900">${fmtWon(totalExpense)}</div>
-              <div class="text-[11.5px] text-emerald-600 font-semibold mt-1.5 tabular-nums">할인 절약액 ${fmtWon(totalDiscount)}</div>
-            </div>
+              <div class="text-[11.5px] text-emerald-600 font-bold mt-1.5 tabular-nums">할인 총 ${fmtWon(totalDiscount)}</div>
+              <div class="text-[11px] text-slate-500 mt-0.5 tabular-nums">상휘 ${fmtWon(sangDiscount)} · 도연 ${fmtWon(doDiscount)}</div>
+            </button>
 
             <button data-goto-allow="상휘" class="text-left bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs hover:border-indigo-300 transition">
               <div class="flex items-center justify-between mb-1">
@@ -900,7 +924,7 @@
                             ${s.excludedCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-600 text-[10.5px] font-bold">제외 ${s.excludedCount}건 (${fmtWon(s.excludedSum)})</span>` : ''}
                             ${s.target > 0 ? (done
                               ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10.5px] font-bold">실적 달성 ✓</span>`
-                              : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10.5px] font-bold">-${fmtWon(remain)} 남음</span>`
+                              : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10.5px] font-bold">${fmtWon(remain)} 남음</span>`
                             ) : ''}
                           </div>
                         </div>
@@ -972,6 +996,9 @@
       container.querySelectorAll('[data-goto-allow]').forEach(b => {
         b.onclick = () => { ui.activeTab = 'allowance'; renderApp(); };
       });
+      container.querySelectorAll('[data-goto-analytics]').forEach(b => {
+        b.onclick = () => { ui.activeTab = 'analytics'; renderApp(); };
+      });
       container.querySelector('#btnDashMoreLedger')?.addEventListener('click', () => { ui.activeTab = 'ledger'; renderApp(); });
       container.querySelector('#btnDashOpenCardSet')?.addEventListener('click', () => openSettingsModal('items'));
       container.querySelectorAll('[data-edit-tx]').forEach(el => {
@@ -983,29 +1010,26 @@
        [8] TAB 2: LEDGER (Per-Owner Payment Checklist + Filter + List / Split View)
        ========================================================================= */
     function renderLedger(container) {
-      let list = getMonthTransactions();
-      if (ui.ledgerOwnerFilter !== 'all') list = list.filter(t => t.owner === ui.ledgerOwnerFilter);
-      if (ui.ledgerTypeFilter === 'expense') list = list.filter(t => t.type === 'expense');
-      else if (ui.ledgerTypeFilter === 'income') list = list.filter(t => t.type === 'income');
-      else if (ui.ledgerTypeFilter === 'invalid') list = list.filter(t => t.type === 'expense' && t.validity === 'X');
-      else if (ui.ledgerTypeFilter === 'excluded') list = list.filter(t => t.type === 'expense' && t.excludeFromPerformance);
-
-      const q = ui.ledgerSearch.trim().toLowerCase();
-      if (q) {
-        list = list.filter(t =>
-          (t.memo || '').toLowerCase().includes(q) ||
-          (t.category || '').toLowerCase().includes(q) ||
-          (t.paymentMethod || '').toLowerCase().includes(q)
-        );
-      }
-
-      const incSum = list.filter(t => t.type === 'income').reduce((s, t) => s + (Number(t.finalAmount) || 0), 0);
-      const expSum = list.filter(t => t.type === 'expense').reduce((s, t) => s + (Number(t.finalAmount) || 0), 0);
-      const discSum = list.filter(t => t.type === 'expense').reduce((s, t) => s + (Number(t.discount) || 0), 0);
-
-      const sangList = list.filter(t => t.owner === '상휘');
-      const doList = list.filter(t => t.owner === '도연');
       const checklists = ensureDailyChecklists();
+
+      function getFilteredLedgerList() {
+        let list = getMonthTransactions();
+        if (ui.ledgerOwnerFilter !== 'all') list = list.filter(t => t.owner === ui.ledgerOwnerFilter);
+        if (ui.ledgerTypeFilter === 'expense') list = list.filter(t => t.type === 'expense');
+        else if (ui.ledgerTypeFilter === 'income') list = list.filter(t => t.type === 'income');
+        else if (ui.ledgerTypeFilter === 'invalid') list = list.filter(t => t.type === 'expense' && t.validity === 'X');
+        else if (ui.ledgerTypeFilter === 'excluded') list = list.filter(t => t.type === 'expense' && t.excludeFromPerformance);
+
+        const q = ui.ledgerSearch.trim().toLowerCase();
+        if (q) {
+          list = list.filter(t =>
+            (t.memo || '').toLowerCase().includes(q) ||
+            (t.category || '').toLowerCase().includes(q) ||
+            (t.paymentMethod || '').toLowerCase().includes(q)
+          );
+        }
+        return list;
+      }
 
       function renderOwnerChecklistCard(owner) {
         const cl = checklists[owner];
@@ -1116,7 +1140,7 @@
 
       container.innerHTML = `
         <div class="space-y-4">
-          <!-- Filter & Toolbar -->
+          <!-- Filter & Toolbar (Input stays mounted so Korean IME composition is never interrupted) -->
           <div class="bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200/80 shadow-xs space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2.5">
               <div class="flex items-center gap-1.5 flex-wrap">
@@ -1142,7 +1166,10 @@
               </div>
 
               <div class="flex items-center gap-2 w-full sm:w-auto">
-                <input id="ledgerSearchInp" type="text" value="${esc(ui.ledgerSearch)}" placeholder="내역, 항목, 카드 검색..." class="flex-1 sm:w-48 px-3 py-1.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-indigo-500" />
+                <div class="relative flex-1 sm:w-52">
+                  <input id="ledgerSearchInp" type="text" value="${esc(ui.ledgerSearch)}" placeholder="내역, 항목, 카드 검색..." autocomplete="off" class="w-full pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-indigo-500" />
+                  <button type="button" id="btnClearLedgerSearch" class="${ui.ledgerSearch ? '' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-xs font-bold" aria-label="검색어 지우기">✕</button>
+                </div>
                 <div class="hidden lg:flex items-center bg-slate-100 rounded-xl p-0.5 text-xs font-bold shrink-0">
                   <button data-l-view="list" class="px-2.5 py-1 rounded-lg ${ui.ledgerViewMode === 'list' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500'}">통합</button>
                   <button data-l-view="split" class="px-2.5 py-1 rounded-lg ${ui.ledgerViewMode === 'split' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500'}">좌우비교</button>
@@ -1150,191 +1177,222 @@
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
-              <span class="text-slate-500 font-medium">표시 <strong>${list.length}건</strong></span>
-              <div class="flex items-center gap-3 tabular-nums flex-wrap">
-                <span class="text-slate-500">수입 <strong class="text-emerald-600">+${fmtWon(incSum)}</strong></span>
-                <span class="text-slate-500">지출 <strong class="text-slate-900">${fmtWon(expSum)}</strong></span>
-                ${discSum > 0 ? `<span class="hidden sm:inline text-slate-500">할인 <strong class="text-indigo-600">-${fmtWon(discSum)}</strong></span>` : ''}
-                <button type="button" id="btnToggleChecklistCollapse" class="px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-600">
-                  체크리스트 ${ui.checklistCollapsed ? '펼치기 ▾' : '접기 ▴'}
-                </button>
-              </div>
-            </div>
+            <div id="ledgerSummaryBar" class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs"></div>
           </div>
 
-          <!-- Split View vs Unified List -->
-          ${ui.ledgerViewMode === 'split' ? `
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div class="space-y-3">
-                ${renderOwnerChecklistCard('상휘')}
-                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-                  <div class="px-4 py-3 bg-indigo-50/70 border-b border-indigo-100 flex items-center justify-between">
-                    <span class="text-sm font-bold text-indigo-900">상휘 (${sangList.length}건)</span>
-                    <span class="text-xs font-bold tabular-nums text-indigo-700">지출 ${fmtWon(sangList.filter(t => t.type === 'expense').reduce((s, t) => s + t.finalAmount, 0))}</span>
-                  </div>
-                  <div class="divide-y divide-slate-100">
-                    ${sangList.length ? sangList.map(renderTxRow).join('') : '<div class="py-10 text-center text-xs text-slate-400">내역이 없습니다</div>'}
-                  </div>
-                </div>
-              </div>
-              <div class="space-y-3">
-                ${renderOwnerChecklistCard('도연')}
-                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-                  <div class="px-4 py-3 bg-pink-50/70 border-b border-pink-100 flex items-center justify-between">
-                    <span class="text-sm font-bold text-pink-900">도연 (${doList.length}건)</span>
-                    <span class="text-xs font-bold tabular-nums text-pink-700">지출 ${fmtWon(doList.filter(t => t.type === 'expense').reduce((s, t) => s + t.finalAmount, 0))}</span>
-                  </div>
-                  <div class="divide-y divide-slate-100">
-                    ${doList.length ? doList.map(renderTxRow).join('') : '<div class="py-10 text-center text-xs text-slate-400">내역이 없습니다</div>'}
-                  </div>
-                </div>
-              </div>
-            </div>
-          ` : `
-            <div class="grid grid-cols-1 ${ui.ledgerOwnerFilter === 'all' ? 'lg:grid-cols-2' : ''} gap-3.5">
-              ${(ui.ledgerOwnerFilter === 'all' || ui.ledgerOwnerFilter === '상휘') ? renderOwnerChecklistCard('상휘') : ''}
-              ${(ui.ledgerOwnerFilter === 'all' || ui.ledgerOwnerFilter === '도연') ? renderOwnerChecklistCard('도연') : ''}
-            </div>
-
-            <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-              ${list.length === 0 ? `
-                <div class="py-14 text-center space-y-2">
-                  <div class="text-sm font-bold text-slate-700">표시할 가계부 내역이 없습니다</div>
-                  <div class="text-xs text-slate-400">상단 또는 우측 하단의 <strong>+</strong> 버튼으로 수입·지출을 기록해 보세요.</div>
-                </div>
-              ` : `<div class="divide-y divide-slate-100">${list.map(renderTxRow).join('')}</div>`}
-            </div>
-          `}
+          <div id="ledgerResultsWrap" class="space-y-4"></div>
         </div>
       `;
 
-      // Bind Filter & View Events
-      container.querySelector('#btnToggleChecklistCollapse')?.addEventListener('click', () => {
-        ui.checklistCollapsed = !ui.checklistCollapsed;
-        renderApp();
-      });
+      function renderLedgerResults() {
+        const list = getFilteredLedgerList();
+        const incSum = list.filter(t => t.type === 'income').reduce((s, t) => s + (Number(t.finalAmount) || 0), 0);
+        const expSum = list.filter(t => t.type === 'expense').reduce((s, t) => s + (Number(t.finalAmount) || 0), 0);
+        const sangDisc = list.filter(t => t.type === 'expense' && t.owner === '상휘').reduce((s, t) => s + (Number(t.discount) || 0), 0);
+        const doDisc = list.filter(t => t.type === 'expense' && t.owner === '도연').reduce((s, t) => s + (Number(t.discount) || 0), 0);
+        const discSum = sangDisc + doDisc;
+        const sangList = list.filter(t => t.owner === '상휘');
+        const doList = list.filter(t => t.owner === '도연');
+
+        const summaryBar = container.querySelector('#ledgerSummaryBar');
+        if (summaryBar) {
+          summaryBar.innerHTML = `
+            <span class="text-slate-500 font-medium">표시 <strong>${list.length}건</strong></span>
+            <div class="flex items-center gap-3 tabular-nums flex-wrap">
+              <span class="text-slate-500">수입 <strong class="text-emerald-600">+${fmtWon(incSum)}</strong></span>
+              <span class="text-slate-500">지출 <strong class="text-slate-900">${fmtWon(expSum)}</strong></span>
+              ${discSum > 0 ? `<span class="text-slate-500">할인 <strong class="text-emerald-600">-${fmtWon(discSum)}</strong>${ui.ledgerOwnerFilter === 'all' ? ` <span class="text-[11px] text-slate-400">(상휘 ${fmtWon(sangDisc)} · 도연 ${fmtWon(doDisc)})</span>` : ''}</span>` : ''}
+              <button type="button" id="btnToggleChecklistCollapse" class="px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-600">
+                체크리스트 ${ui.checklistCollapsed ? '펼치기 ▾' : '접기 ▴'}
+              </button>
+            </div>
+          `;
+          summaryBar.querySelector('#btnToggleChecklistCollapse')?.addEventListener('click', () => {
+            ui.checklistCollapsed = !ui.checklistCollapsed;
+            renderLedgerResults();
+          });
+        }
+
+        const resultsWrap = container.querySelector('#ledgerResultsWrap');
+        if (!resultsWrap) return;
+
+        resultsWrap.innerHTML = ui.ledgerViewMode === 'split' ? `
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="space-y-3">
+              ${renderOwnerChecklistCard('상휘')}
+              <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                <div class="px-4 py-3 bg-indigo-50/70 border-b border-indigo-100 flex items-center justify-between">
+                  <span class="text-sm font-bold text-indigo-900">상휘 (${sangList.length}건)</span>
+                  <span class="text-xs font-bold tabular-nums text-indigo-700">지출 ${fmtWon(sangList.filter(t => t.type === 'expense').reduce((s, t) => s + t.finalAmount, 0))}</span>
+                </div>
+                <div class="divide-y divide-slate-100">
+                  ${sangList.length ? sangList.map(renderTxRow).join('') : '<div class="py-10 text-center text-xs text-slate-400">내역이 없습니다</div>'}
+                </div>
+              </div>
+            </div>
+            <div class="space-y-3">
+              ${renderOwnerChecklistCard('도연')}
+              <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                <div class="px-4 py-3 bg-pink-50/70 border-b border-pink-100 flex items-center justify-between">
+                  <span class="text-sm font-bold text-pink-900">도연 (${doList.length}건)</span>
+                  <span class="text-xs font-bold tabular-nums text-pink-700">지출 ${fmtWon(doList.filter(t => t.type === 'expense').reduce((s, t) => s + t.finalAmount, 0))}</span>
+                </div>
+                <div class="divide-y divide-slate-100">
+                  ${doList.length ? doList.map(renderTxRow).join('') : '<div class="py-10 text-center text-xs text-slate-400">내역이 없습니다</div>'}
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <div class="grid grid-cols-1 ${ui.ledgerOwnerFilter === 'all' ? 'lg:grid-cols-2' : ''} gap-3.5">
+            ${(ui.ledgerOwnerFilter === 'all' || ui.ledgerOwnerFilter === '상휘') ? renderOwnerChecklistCard('상휘') : ''}
+            ${(ui.ledgerOwnerFilter === 'all' || ui.ledgerOwnerFilter === '도연') ? renderOwnerChecklistCard('도연') : ''}
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            ${list.length === 0 ? `
+              <div class="py-14 text-center space-y-2">
+                <div class="text-sm font-bold text-slate-700">표시할 가계부 내역이 없습니다</div>
+                <div class="text-xs text-slate-400">${ui.ledgerSearch.trim() ? '검색어에 일치하는 내역이 없습니다.' : '상단 또는 우측 하단의 <strong>+</strong> 버튼으로 수입·지출을 기록해 보세요.'}</div>
+              </div>
+            ` : `<div class="divide-y divide-slate-100">${list.map(renderTxRow).join('')}</div>`}
+          </div>
+        `;
+
+        // Bind Daily Checklist Events inside resultsWrap
+        resultsWrap.querySelectorAll('[data-chk-owner]').forEach(el => {
+          el.onchange = () => {
+            const cl = ensureDailyChecklists()[el.dataset.chkOwner];
+            cl.checked[el.dataset.chkItem] = el.checked;
+            persistState();
+            renderLedgerResults();
+          };
+        });
+
+        resultsWrap.querySelectorAll('[data-chk-reset]').forEach(b => {
+          b.onclick = () => {
+            const owner = b.dataset.chkReset;
+            const cl = ensureDailyChecklists()[owner];
+            cl.checked = {};
+            const d = new Date();
+            cl.lastResetAt = `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+            persistState();
+            renderLedgerResults();
+            showToast(`${owner} 결제수단 체크리스트를 새로고침했습니다.`, 'info');
+          };
+        });
+
+        resultsWrap.querySelectorAll('[data-chk-edit]').forEach(b => {
+          b.onclick = () => {
+            ui.checklistEditOwner = ui.checklistEditOwner === b.dataset.chkEdit ? null : b.dataset.chkEdit;
+            renderLedgerResults();
+          };
+        });
+
+        resultsWrap.querySelectorAll('[data-chk-del-item]').forEach(b => {
+          b.onclick = () => {
+            const cl = ensureDailyChecklists()[b.dataset.chkDelOwner];
+            cl.items = cl.items.filter(x => x !== b.dataset.chkDelItem);
+            delete cl.checked[b.dataset.chkDelItem];
+            persistState();
+            renderLedgerResults();
+          };
+        });
+
+        resultsWrap.querySelectorAll('[data-chk-restore]').forEach(b => {
+          b.onclick = () => {
+            const cl = ensureDailyChecklists()[b.dataset.chkRestore];
+            getDefaultChecklistItems().forEach(n => { if (!cl.items.includes(n)) cl.items.push(n); });
+            persistState();
+            renderLedgerResults();
+            showToast('기본 결제수단 목록을 복원했습니다.', 'success');
+          };
+        });
+
+        const addChecklistPm = (owner) => {
+          const inp = resultsWrap.querySelector(`[data-chk-add-input="${CSS.escape(owner)}"]`);
+          const kindSel = resultsWrap.querySelector(`[data-chk-add-kind="${CSS.escape(owner)}"]`);
+          const name = inp?.value.trim();
+          if (!name) { showToast('추가할 결제수단 이름을 입력해 주세요.', 'error'); return; }
+          const cl = ensureDailyChecklists()[owner];
+          if (!cl.items.includes(name)) cl.items.push(name);
+          if (!state.settings.paymentMethods.some(p => p.name === name)) {
+            const isCredit = kindSel?.value === 'credit';
+            state.settings.paymentMethods.push({
+              name,
+              isCreditCard: isCredit,
+              isPrepaid: false,
+              autoExcludeOnDiscount: isCredit,
+              targets: { '상휘': 0, '도연': 0 },
+              defaultDiscountRates: { '상휘': 0, '도연': 0 }
+            });
+          }
+          persistState();
+          renderLedgerResults();
+          showToast(`'${name}' 결제수단이 추가되었습니다.`, 'success');
+        };
+
+        resultsWrap.querySelectorAll('[data-chk-add-btn]').forEach(b => b.onclick = () => addChecklistPm(b.dataset.chkAddBtn));
+        resultsWrap.querySelectorAll('[data-chk-add-input]').forEach(inp => {
+          inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addChecklistPm(inp.dataset.chkAddInput); } };
+        });
+
+        // Bind Transaction Row Quick Toggles
+        resultsWrap.querySelectorAll('[data-edit-tx]').forEach(el => el.onclick = () => openTxModal(el.dataset.editTx));
+        resultsWrap.querySelectorAll('[data-toggle-val]').forEach(b => {
+          b.onclick = () => {
+            const tx = state.transactions.find(t => t.id === b.dataset.toggleVal);
+            if (!tx) return;
+            tx.validity = tx.validity === 'X' ? 'O' : 'X';
+            persistState(); renderLedgerResults();
+          };
+        });
+        resultsWrap.querySelectorAll('[data-toggle-excl]').forEach(b => {
+          b.onclick = () => {
+            const tx = state.transactions.find(t => t.id === b.dataset.toggleExcl);
+            if (!tx) return;
+            tx.excludeFromPerformance = !tx.excludeFromPerformance;
+            persistState(); renderLedgerResults();
+          };
+        });
+        resultsWrap.querySelectorAll('[data-toggle-allow]').forEach(b => {
+          b.onclick = () => {
+            const tx = state.transactions.find(t => t.id === b.dataset.toggleAllow);
+            if (!tx) return;
+            const next = !tx.linkedAllowId;
+            syncAllowanceForTx(tx, next);
+            persistState(); renderLedgerResults();
+            showToast(next ? `${tx.owner} 용돈 장부에 연동되었습니다.` : '용돈 장부 연동이 해제되었습니다.', 'info');
+          };
+        });
+      }
+
+      // Bind Filter & View Events (Outer toolbar)
       container.querySelectorAll('[data-l-owner]').forEach(b => b.onclick = () => { ui.ledgerOwnerFilter = b.dataset.lOwner; renderApp(); });
       container.querySelectorAll('[data-l-type]').forEach(b => b.onclick = () => { ui.ledgerTypeFilter = b.dataset.lType; renderApp(); });
       container.querySelectorAll('[data-l-view]').forEach(b => b.onclick = () => { ui.ledgerViewMode = b.dataset.lView; renderApp(); });
 
       const sInp = container.querySelector('#ledgerSearchInp');
+      const clearBtn = container.querySelector('#btnClearLedgerSearch');
       if (sInp) {
-        sInp.oninput = (e) => {
-          ui.ledgerSearch = e.target.value;
-          const pos = e.target.selectionStart;
-          renderApp();
-          const re = document.getElementById('ledgerSearchInp');
-          if (re) { re.focus(); re.setSelectionRange(pos, pos); }
+        const onSearchChange = () => {
+          ui.ledgerSearch = sInp.value;
+          if (clearBtn) clearBtn.classList.toggle('hidden', !ui.ledgerSearch);
+          renderLedgerResults();
+        };
+        sInp.addEventListener('input', onSearchChange);
+        sInp.addEventListener('compositionend', onSearchChange);
+      }
+      if (clearBtn) {
+        clearBtn.onclick = () => {
+          ui.ledgerSearch = '';
+          if (sInp) { sInp.value = ''; sInp.focus(); }
+          clearBtn.classList.add('hidden');
+          renderLedgerResults();
         };
       }
 
-      // Bind Daily Checklist Events
-      container.querySelectorAll('[data-chk-owner]').forEach(el => {
-        el.onchange = () => {
-          const cl = ensureDailyChecklists()[el.dataset.chkOwner];
-          cl.checked[el.dataset.chkItem] = el.checked;
-          persistState();
-          renderApp();
-        };
-      });
-
-      container.querySelectorAll('[data-chk-reset]').forEach(b => {
-        b.onclick = () => {
-          const owner = b.dataset.chkReset;
-          const cl = ensureDailyChecklists()[owner];
-          cl.checked = {};
-          const d = new Date();
-          cl.lastResetAt = `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-          persistState();
-          renderApp();
-          showToast(`${owner} 결제수단 체크리스트를 새로고침했습니다.`, 'info');
-        };
-      });
-
-      container.querySelectorAll('[data-chk-edit]').forEach(b => {
-        b.onclick = () => {
-          ui.checklistEditOwner = ui.checklistEditOwner === b.dataset.chkEdit ? null : b.dataset.chkEdit;
-          renderApp();
-        };
-      });
-
-      container.querySelectorAll('[data-chk-del-item]').forEach(b => {
-        b.onclick = () => {
-          const cl = ensureDailyChecklists()[b.dataset.chkDelOwner];
-          cl.items = cl.items.filter(x => x !== b.dataset.chkDelItem);
-          delete cl.checked[b.dataset.chkDelItem];
-          persistState();
-          renderApp();
-        };
-      });
-
-      container.querySelectorAll('[data-chk-restore]').forEach(b => {
-        b.onclick = () => {
-          const cl = ensureDailyChecklists()[b.dataset.chkRestore];
-          getDefaultChecklistItems().forEach(n => { if (!cl.items.includes(n)) cl.items.push(n); });
-          persistState();
-          renderApp();
-          showToast('기본 결제수단 목록을 복원했습니다.', 'success');
-        };
-      });
-
-      const addChecklistPm = (owner) => {
-        const inp = container.querySelector(`[data-chk-add-input="${CSS.escape(owner)}"]`);
-        const kindSel = container.querySelector(`[data-chk-add-kind="${CSS.escape(owner)}"]`);
-        const name = inp?.value.trim();
-        if (!name) { showToast('추가할 결제수단 이름을 입력해 주세요.', 'error'); return; }
-        const cl = ensureDailyChecklists()[owner];
-        if (!cl.items.includes(name)) cl.items.push(name);
-        if (!state.settings.paymentMethods.some(p => p.name === name)) {
-          const isCredit = kindSel?.value === 'credit';
-          state.settings.paymentMethods.push({
-            name,
-            isCreditCard: isCredit,
-            isPrepaid: false,
-            autoExcludeOnDiscount: isCredit,
-            targets: { '상휘': 0, '도연': 0 },
-            defaultDiscountRates: { '상휘': 0, '도연': 0 }
-          });
-        }
-        persistState();
-        renderApp();
-        showToast(`'${name}' 결제수단이 추가되었습니다.`, 'success');
-      };
-
-      container.querySelectorAll('[data-chk-add-btn]').forEach(b => b.onclick = () => addChecklistPm(b.dataset.chkAddBtn));
-      container.querySelectorAll('[data-chk-add-input]').forEach(inp => {
-        inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addChecklistPm(inp.dataset.chkAddInput); } };
-      });
-
-      // Bind Transaction Row Quick Toggles
-      container.querySelectorAll('[data-edit-tx]').forEach(el => el.onclick = () => openTxModal(el.dataset.editTx));
-      container.querySelectorAll('[data-toggle-val]').forEach(b => {
-        b.onclick = () => {
-          const tx = state.transactions.find(t => t.id === b.dataset.toggleVal);
-          if (!tx) return;
-          tx.validity = tx.validity === 'X' ? 'O' : 'X';
-          persistState(); renderApp();
-        };
-      });
-      container.querySelectorAll('[data-toggle-excl]').forEach(b => {
-        b.onclick = () => {
-          const tx = state.transactions.find(t => t.id === b.dataset.toggleExcl);
-          if (!tx) return;
-          tx.excludeFromPerformance = !tx.excludeFromPerformance;
-          persistState(); renderApp();
-        };
-      });
-      container.querySelectorAll('[data-toggle-allow]').forEach(b => {
-        b.onclick = () => {
-          const tx = state.transactions.find(t => t.id === b.dataset.toggleAllow);
-          if (!tx) return;
-          const next = !tx.linkedAllowId;
-          syncAllowanceForTx(tx, next);
-          persistState(); renderApp();
-          showToast(next ? `${tx.owner} 용돈 장부에 연동되었습니다.` : '용돈 장부 연동이 해제되었습니다.', 'info');
-        };
-      });
+      renderLedgerResults();
     }
 
     /* =========================================================================
@@ -1466,10 +1524,27 @@
       const expenses = mTxs.filter(t => t.type === 'expense');
       const totalExp = expenses.reduce((s, t) => s + (Number(t.finalAmount) || 0), 0);
 
-      // Category breakdown
+      // Per-owner Category breakdown
+      const catOwner = ui.analyticsOwner;
+      const catFilteredExpenses = catOwner === 'all' ? expenses : expenses.filter(t => t.owner === catOwner);
+      const catTotalExp = catFilteredExpenses.reduce((s, t) => s + (Number(t.finalAmount) || 0), 0);
       const catMap = {};
-      expenses.forEach(t => { catMap[t.category] = (catMap[t.category] || 0) + (Number(t.finalAmount) || 0); });
+      const catCountMap = {};
+      catFilteredExpenses.forEach(t => {
+        catMap[t.category] = (catMap[t.category] || 0) + (Number(t.finalAmount) || 0);
+        catCountMap[t.category] = (catCountMap[t.category] || 0) + 1;
+      });
       const catRank = Object.entries(catMap).sort((a, b) => b[1] - a[1]);
+
+      // Per-owner Discount savings summary & list
+      const allDiscTxs = expenses.filter(t => (Number(t.discount) || 0) > 0);
+      const sangDiscTxs = allDiscTxs.filter(t => t.owner === '상휘');
+      const doDiscTxs = allDiscTxs.filter(t => t.owner === '도연');
+      const sangDiscSum = sangDiscTxs.reduce((s, t) => s + (Number(t.discount) || 0), 0);
+      const doDiscSum = doDiscTxs.reduce((s, t) => s + (Number(t.discount) || 0), 0);
+      const totalDiscSum = sangDiscSum + doDiscSum;
+      const discOwner = ui.discountViewOwner;
+      const visibleDiscTxs = discOwner === 'all' ? allDiscTxs : allDiscTxs.filter(t => t.owner === discOwner);
 
       // Validity X items
       const invalidTxs = expenses.filter(t => t.validity === 'X');
@@ -1517,27 +1592,92 @@
             </div>
           </section>
 
+          <!-- Per-Owner Discount Savings Summary -->
+          <section class="bg-white rounded-2xl p-5 border border-emerald-200/80 shadow-xs space-y-4">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 class="text-sm sm:text-base font-bold text-emerald-800">💸 개인별 할인 절약 모아보기</h2>
+                <p class="text-[11.5px] text-slate-500">이번 달 카드 청구할인·쿠폰 등으로 아낀 금액을 상휘·도연별로 집계합니다</p>
+              </div>
+              <div class="flex items-center bg-slate-100 rounded-xl p-0.5 text-xs font-bold">
+                ${['all', '상휘', '도연'].map(k => `
+                  <button data-disc-owner="${k}" class="px-2.5 py-1 rounded-lg transition ${discOwner === k ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'}">
+                    ${k === 'all' ? '전체' : k}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+              <div class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-100">
+                <div class="text-[11px] font-semibold text-emerald-700">부부 합산 할인</div>
+                <div class="text-lg font-extrabold text-emerald-700 mt-0.5">${fmtWon(totalDiscSum)}</div>
+                <div class="text-[11px] text-emerald-600/80 mt-0.5">총 ${allDiscTxs.length}건</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-100">
+                <div class="text-[11px] font-semibold text-indigo-700">상휘 할인 절약</div>
+                <div class="text-lg font-extrabold text-indigo-700 mt-0.5">${fmtWon(sangDiscSum)}</div>
+                <div class="text-[11px] text-indigo-600/80 mt-0.5">${sangDiscTxs.length}건 할인 적용</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-pink-50/60 border border-pink-100">
+                <div class="text-[11px] font-semibold text-pink-700">도연 할인 절약</div>
+                <div class="text-lg font-extrabold text-pink-700 mt-0.5">${fmtWon(doDiscSum)}</div>
+                <div class="text-[11px] text-pink-600/80 mt-0.5">${doDiscTxs.length}건 할인 적용</div>
+              </div>
+            </div>
+
+            ${visibleDiscTxs.length === 0 ? `
+              <div class="py-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">${discOwner === 'all' ? '이번 달 할인 적용 내역이 아직 없습니다.' : `${discOwner}님의 이번 달 할인 적용 내역이 없습니다.`}</div>
+            ` : `
+              <div class="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                ${visibleDiscTxs.map(t => `
+                  <div data-edit-tx="${t.id}" class="py-2 flex items-center justify-between gap-2 cursor-pointer hover:bg-emerald-50/40 px-2 -mx-2 rounded-lg text-xs">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="text-slate-400 tabular-nums">${shortDate(t.date)}</span>
+                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${t.owner === '상휘' ? 'bg-indigo-50 text-indigo-700' : 'bg-pink-50 text-pink-700'}">${esc(t.owner)}</span>
+                        <span class="font-bold text-slate-800 truncate">${esc(t.memo || t.category)}</span>
+                      </div>
+                      <div class="text-[11px] text-slate-400 mt-0.5">${esc(t.paymentMethod)} · 원가 ${fmtWon(t.amount)} → 최종 ${fmtWon(t.finalAmount)}</div>
+                    </div>
+                    <div class="font-extrabold text-emerald-600 tabular-nums shrink-0">-${fmtWon(t.discount)}</div>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </section>
+
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <!-- Category Breakdown -->
+            <!-- Category Breakdown (Per Owner) -->
             <section class="lg:col-span-6 bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-3.5">
-              <div class="flex items-center justify-between">
-                <h2 class="text-sm sm:text-base font-bold text-slate-900">🏷️ 항목별 지출 비중</h2>
-                <span class="text-xs font-bold text-slate-500 tabular-nums">총 ${fmtWon(totalExp)}</span>
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 class="text-sm sm:text-base font-bold text-slate-900">🏷️ 항목별 지출 비중</h2>
+                  <div class="text-[11.5px] text-slate-500 tabular-nums mt-0.5">${catOwner === 'all' ? '부부 합산' : `${catOwner}`} 지출 총 <strong>${fmtWon(catTotalExp)}</strong></div>
+                </div>
+                <div class="flex items-center bg-slate-100 rounded-xl p-0.5 text-xs font-bold">
+                  ${['all', '상휘', '도연'].map(k => `
+                    <button data-cat-owner="${k}" class="px-2.5 py-1 rounded-lg transition ${catOwner === k ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'}">
+                      ${k === 'all' ? '전체' : k}
+                    </button>
+                  `).join('')}
+                </div>
               </div>
               ${catRank.length === 0 ? `
-                <div class="py-10 text-center text-xs text-slate-400">지출 데이터가 없습니다.</div>
+                <div class="py-10 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">${catOwner === 'all' ? '이번 달 지출 데이터가 없습니다.' : `${catOwner}님의 이번 달 지출 데이터가 없습니다.`}</div>
               ` : `
                 <div class="space-y-3">
                   ${catRank.map(([cat, sum]) => {
-                    const pct = totalExp > 0 ? Math.round((sum / totalExp) * 100) : 0;
+                    const pct = catTotalExp > 0 ? Math.round((sum / catTotalExp) * 100) : 0;
+                    const barCls = catOwner === '도연' ? 'bg-pink-500' : 'bg-indigo-500';
                     return `
                       <div class="space-y-1">
                         <div class="flex items-center justify-between text-xs">
-                          <span class="font-bold text-slate-700">${esc(cat)}</span>
+                          <span class="font-bold text-slate-700">${esc(cat)} <span class="font-normal text-slate-400">(${catCountMap[cat]}건)</span></span>
                           <span class="tabular-nums font-bold text-slate-900">${fmtWon(sum)} <span class="text-slate-400 font-medium">(${pct}%)</span></span>
                         </div>
                         <div class="h-2 bg-slate-100 rounded-full overflow-hidden">
-                          <div class="h-full bg-indigo-500 rounded-full" style="width:${pct}%"></div>
+                          <div class="h-full ${barCls} rounded-full" style="width:${pct}%"></div>
                         </div>
                       </div>
                     `;
@@ -1578,6 +1718,12 @@
         </div>
       `;
 
+      container.querySelectorAll('[data-cat-owner]').forEach(b => {
+        b.onclick = () => { ui.analyticsOwner = b.dataset.catOwner; renderApp(); };
+      });
+      container.querySelectorAll('[data-disc-owner]').forEach(b => {
+        b.onclick = () => { ui.discountViewOwner = b.dataset.discOwner; renderApp(); };
+      });
       container.querySelectorAll('[data-edit-tx]').forEach(el => el.onclick = () => openTxModal(el.dataset.editTx));
     }
 
@@ -2298,41 +2444,55 @@
        ========================================================================= */
     function openFixedModal() {
       const root = document.getElementById('modalRoot');
+      // Default all checkboxes unchecked so users only pick what they want to register
       const items = (state.settings.fixedExpenses || []).map(f => ({
         ...deepClone(f),
-        checked: true,
+        checked: false,
         date: todayInMonth(ui.currentMonth)
       }));
 
       function render() {
+        const checkedCount = items.filter(x => x.checked).length;
         root.innerHTML = `
           <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
             <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden animate-modal">
-              <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
                 <div>
                   <h3 class="text-base font-extrabold text-slate-900">📅 ${monthLabel(ui.currentMonth)} 고정비 불러오기</h3>
-                  <p class="text-[11.5px] text-slate-500">변동 항목 금액·할인을 수정하고, 아직 미청구된 항목은 체크 해제 후 등록하세요.</p>
+                  <p class="text-[11.5px] text-slate-500">등록할 고정비만 체크하고 금액·할인을 수정한 뒤 일괄 등록하세요.</p>
                 </div>
-                <button id="mClose" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-400 font-bold">✕</button>
+                <button id="mClose" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-400 font-bold shrink-0">✕</button>
               </div>
 
               <div class="p-4 sm:p-5 overflow-y-auto space-y-3">
-                <div class="space-y-2">
-                  ${items.map((it, idx) => `
-                    <div class="p-3 rounded-xl border ${it.checked ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100 opacity-60'} flex flex-wrap items-center gap-2.5 text-xs">
-                      <input type="checkbox" data-fx-chk="${idx}" ${it.checked ? 'checked' : ''} class="w-4 h-4 accent-indigo-600 shrink-0" />
-                      <span class="px-1.5 py-0.5 rounded font-bold ${it.owner === '상휘' ? 'bg-indigo-50 text-indigo-700' : 'bg-pink-50 text-pink-700'}">${esc(it.owner)}</span>
-                      <span class="px-1.5 py-0.5 rounded font-bold ${it.mode === 'variable' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}">${it.mode === 'variable' ? '변동형' : '확정형'}</span>
-                      <div class="flex-1 min-w-[120px] font-bold text-slate-800">${esc(it.memo)} <span class="font-normal text-slate-400">(${esc(it.category)} · ${esc(it.paymentMethod)})</span></div>
-                      <div class="flex items-center gap-1.5">
-                        <input type="number" data-fx-amt="${idx}" value="${it.amount}" class="w-24 px-2 py-1 rounded-lg border border-slate-200 text-right font-bold tabular-nums" title="원가" />
-                        <span class="text-slate-400">-</span>
-                        <input type="number" data-fx-disc="${idx}" value="${it.discount}" class="w-20 px-2 py-1 rounded-lg border border-slate-200 text-right font-bold text-emerald-600 tabular-nums" title="할인금액" />
-                        <button type="button" data-fx-del="${idx}" class="p-1 text-slate-400 hover:text-rose-600 font-bold" title="템플릿에서 삭제">✕</button>
-                      </div>
-                    </div>
-                  `).join('')}
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class="font-bold text-slate-600">등록된 고정비 템플릿 (${items.length}개)</span>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" id="btnFxCheckAll" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700">전체 선택</button>
+                    <button type="button" id="btnFxUncheckAll" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700">전체 해제</button>
+                  </div>
                 </div>
+
+                ${items.length === 0 ? `
+                  <div class="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">등록된 고정비 템플릿이 없습니다. 아래에서 새 고정비를 추가해 보세요.</div>
+                ` : `
+                  <div class="space-y-2">
+                    ${items.map((it, idx) => `
+                      <div class="p-3 rounded-xl border transition ${it.checked ? 'bg-indigo-50/40 border-indigo-300' : 'bg-white border-slate-200'} flex flex-wrap items-center gap-2 text-xs">
+                        <input type="checkbox" data-fx-chk="${idx}" ${it.checked ? 'checked' : ''} class="w-4 h-4 accent-indigo-600 shrink-0 cursor-pointer" />
+                        <span class="px-1.5 py-0.5 rounded font-bold ${it.owner === '상휘' ? 'bg-indigo-50 text-indigo-700' : 'bg-pink-50 text-pink-700'}">${esc(it.owner)}</span>
+                        <span class="px-1.5 py-0.5 rounded font-bold ${it.mode === 'variable' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}">${it.mode === 'variable' ? '변동형' : '확정형'}</span>
+                        <div class="flex-1 min-w-[120px] font-bold text-slate-800">${esc(it.memo)} <span class="font-normal text-slate-400">(${esc(it.category)} · ${esc(it.paymentMethod)})</span></div>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <input type="number" data-fx-amt="${idx}" value="${it.amount}" class="w-24 px-2 py-1 rounded-lg border border-slate-200 bg-white text-right font-bold tabular-nums" title="원가" />
+                          <span class="text-slate-400">-</span>
+                          <input type="number" data-fx-disc="${idx}" value="${it.discount}" class="w-20 px-2 py-1 rounded-lg border border-slate-200 bg-white text-right font-bold text-emerald-600 tabular-nums" title="할인금액" />
+                          <button type="button" data-fx-del="${idx}" class="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-600 font-bold text-[11px] shrink-0" title="고정비 템플릿에서 영구 삭제">삭제</button>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                `}
 
                 <!-- Quick Add Template -->
                 <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
@@ -2349,10 +2509,10 @@
               </div>
 
               <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
-                <span class="text-xs font-bold text-slate-600">선택됨: ${items.filter(x => x.checked).length}건</span>
+                <span class="text-xs font-bold text-slate-600">선택됨: ${checkedCount}건</span>
                 <div class="flex gap-2">
                   <button id="mCancel" class="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600">닫기</button>
-                  <button id="btnImportFx" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">선택 항목 일괄 등록</button>
+                  <button id="btnImportFx" ${checkedCount === 0 ? 'disabled' : ''} class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold">선택 항목 일괄 등록</button>
                 </div>
               </div>
             </div>
@@ -2361,15 +2521,20 @@
 
         root.querySelector('#mClose').onclick = closeModal;
         root.querySelector('#mCancel').onclick = closeModal;
+        root.querySelector('#btnFxCheckAll').onclick = () => { items.forEach(it => it.checked = true); render(); };
+        root.querySelector('#btnFxUncheckAll').onclick = () => { items.forEach(it => it.checked = false); render(); };
         root.querySelectorAll('[data-fx-chk]').forEach(el => el.onchange = () => { items[el.dataset.fxChk].checked = el.checked; render(); });
         root.querySelectorAll('[data-fx-amt]').forEach(el => el.oninput = () => { items[el.dataset.fxAmt].amount = Number(el.value) || 0; });
         root.querySelectorAll('[data-fx-disc]').forEach(el => el.oninput = () => { items[el.dataset.fxDisc].discount = Number(el.value) || 0; });
-        root.querySelectorAll('[data-fx-del]').forEach(b => b.onclick = () => {
+        root.querySelectorAll('[data-fx-del]').forEach(b => b.onclick = async () => {
           const i = Number(b.dataset.fxDel);
-          const id = items[i].id;
+          const target = items[i];
+          if (!target) return;
+          const ok = await showConfirm('고정비 항목 삭제', `'${target.memo}' 항목을 고정비 목록에서 삭제하시겠습니까?`, '삭제', true);
+          if (!ok) return;
           items.splice(i, 1);
-          state.settings.fixedExpenses = state.settings.fixedExpenses.filter(f => f.id !== id);
-          persistState(); render();
+          state.settings.fixedExpenses = state.settings.fixedExpenses.filter(f => f.id !== target.id);
+          persistState(); render(); showToast(`'${target.memo}' 고정비가 삭제되었습니다.`, 'info');
         });
 
         root.querySelector('#btnAddFxTpl').onclick = () => {
@@ -2386,7 +2551,7 @@
             excludeFromPerformance: false
           };
           state.settings.fixedExpenses.push(tpl);
-          items.push({ ...tpl, checked: true, date: todayInMonth(ui.currentMonth) });
+          items.push({ ...tpl, checked: false, date: todayInMonth(ui.currentMonth) });
           persistState(); render(); showToast('고정비 템플릿에 추가되었습니다.', 'success');
         };
 
@@ -2653,77 +2818,197 @@
           const tMemo = normalizeText(t.memo);
           return !normMemo || !tMemo || normMemo.includes(tMemo) || tMemo.includes(normMemo);
         });
+
         if (exactMatch) {
           return {
-            ...item, amount: Math.abs(amt), discount: disc, finalAmount: finalAmt, status: 'dup',
-            matchInfo: `기존 기록: ${shortDate(exactMatch.date)} ${exactMatch.memo || exactMatch.category} (${fmtWon(exactMatch.finalAmount)})`,
+            ...item,
+            amount: Math.abs(amt),
+            discount: disc,
+            finalAmount: finalAmt,
+            status: 'dup',
+            matchInfo: `기존 내역 중복 (${shortDate(exactMatch.date)} · ${exactMatch.memo || exactMatch.category})`,
             checked: false
           };
         }
 
-        const amtWarn = sameOwnerOrAll.find(t =>
-          (Number(t.amount) === Math.abs(amt) || Number(t.finalAmount) === finalAmt) &&
-          isDateClose(t.date, item.date, tolDays)
-        );
-        if (amtWarn) {
+        const warnMatch = sameOwnerOrAll.find(t => {
+          const amtMatch = (Number(t.amount) === Math.abs(amt) || Number(t.finalAmount) === finalAmt || Number(t.finalAmount) === Math.abs(amt));
+          return amtMatch && isDateClose(t.date, item.date, tolDays);
+        });
+        if (warnMatch) {
           return {
-            ...item, amount: Math.abs(amt), discount: disc, finalAmount: finalAmt, status: 'warn',
-            matchInfo: `동일 금액 존재: ${shortDate(amtWarn.date)} ${amtWarn.memo || amtWarn.category}`,
+            ...item,
+            amount: Math.abs(amt),
+            discount: disc,
+            finalAmount: finalAmt,
+            status: 'warn',
+            matchInfo: `동일 금액 존재 (${shortDate(warnMatch.date)} · ${warnMatch.memo || warnMatch.category})`,
             checked: true
           };
         }
 
-        return { ...item, amount: Math.abs(amt), discount: disc, finalAmount: finalAmt, status: 'new', matchInfo: '', checked: true };
+        return {
+          ...item,
+          amount: Math.abs(amt),
+          discount: disc,
+          finalAmount: finalAmt,
+          status: 'new',
+          matchInfo: '',
+          checked: true
+        };
       });
     }
 
-    function fallbackParseSms(text, defaultMethod) {
-      const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
+    function fallbackParseSms(rawText, defaultPm) {
+      const year = ui.currentMonth.slice(0, 4);
+      const lines = String(rawText || '').split(/\n+/).map(l => l.trim()).filter(Boolean);
       const results = [];
-      const curYear = ui.currentMonth.slice(0, 4);
-      const today = todayInMonth(ui.currentMonth);
+      const pmNames = state.settings.paymentMethods.map(p => p.name);
+
       lines.forEach(line => {
-        const amtMatch = line.match(/([0-9,]{3,})\s*원/);
+        const amtMatch = line.match(/(-?\d{1,3}(?:,\d{3})+|\d{3,})\s*원/);
         if (!amtMatch) return;
-        const amount = parseInt(amtMatch[1].replace(/,/g, ''), 10);
-        const dateM = line.match(/(\d{1,2})[./-](\d{1,2})/);
-        const date = dateM ? `${curYear}-${String(dateM[1]).padStart(2, '0')}-${String(dateM[2]).padStart(2, '0')}` : today;
-        const pmFound = state.settings.paymentMethods.find(p => line.includes(p.name.replace('카드', '')))?.name || defaultMethod;
-        const isCancel = /취소|환불/.test(line);
-        const cleanMemo = line.replace(/\[.*?\]/g, '').replace(/[0-9,]+원/g, '').replace(/\d{1,2}[./-]\d{1,2}(\s+\d{1,2}:\d{2})?/g, '').trim().slice(0, 28) || '카드 승인';
+        const amount = parseInt(amtMatch[1].replace(/,/g, ''), 10) || 0;
+        if (amount === 0) return;
+
+        let dateStr = todayInMonth(ui.currentMonth);
+        const fullDate = line.match(/(20\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})/);
+        const shortD = line.match(/(?:^|\s|\[)(\d{1,2})[./](\d{1,2})(?:\s|$|\])/);
+        if (fullDate) {
+          dateStr = `${fullDate[1]}-${String(fullDate[2]).padStart(2, '0')}-${String(fullDate[3]).padStart(2, '0')}`;
+        } else if (shortD) {
+          const m = parseInt(shortD[1], 10);
+          const d = parseInt(shortD[2], 10);
+          if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+            dateStr = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          }
+        }
+
+        const matchedPm = pmNames.find(name => line.includes(name)) || defaultPm;
+        const isCancel = /취소|환불/.test(line) || amount < 0;
+        const memo = line
+          .replace(/\[[^\]]*\]/g, ' ')
+          .replace(/(-?\d{1,3}(?:,\d{3})+|\d{3,})\s*원/g, ' ')
+          .replace(/(20\d{2})[.\-/]\d{1,2}[.\-/]\d{1,2}/g, ' ')
+          .replace(/\d{1,2}:\d{2}/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 40) || '문자 인식 내역';
+
         results.push({
-          type: 'expense', date, memo: cleanMemo, amount, discount: 0,
-          category: '기타', paymentMethod: pmFound, isCancel
+          type: 'expense',
+          date: dateStr,
+          memo,
+          amount: Math.abs(amount),
+          discount: 0,
+          category: '기타',
+          paymentMethod: matchedPm,
+          isCancel
         });
       });
       return results;
     }
 
     function openCaptureModal() {
+      const root = document.getElementById('modalRoot');
       let tab = 'image';
+      let images = [];
+      let smsText = '';
       let owner = ui.activeUser;
       let defaultPm = state.settings.paymentMethods[0]?.name || '삼성카드';
       let tolDays = 1;
-      let images = [];
-      let smsText = '';
       let loading = false;
       let parsedRows = [];
 
-      const root = document.getElementById('modalRoot');
-
       function recalcDups() {
-        const raw = parsedRows.map(r => ({
-          type: r.type, date: r.date, memo: r.memo, amount: r.amount, discount: r.discount,
-          category: r.category, paymentMethod: r.paymentMethod, validity: r.validity,
-          excludeFromPerformance: r.excludeFromPerformance, syncAllowance: r.syncAllowance,
-          isCancel: r.status === 'cancel'
+        const prevMeta = parsedRows.map(r => ({
+          validity: r.validity,
+          excludeFromPerformance: r.excludeFromPerformance,
+          syncAllowance: r.syncAllowance
         }));
-        parsedRows = classifyDuplicates(raw, owner, tolDays).map(r => ({
+        parsedRows = classifyDuplicates(parsedRows, owner, tolDays).map((r, i) => ({
           ...r,
-          validity: r.validity || 'O',
-          excludeFromPerformance: r.excludeFromPerformance ?? shouldAutoExcludePerf(r.paymentMethod, r.discount, r.category),
-          syncAllowance: !!r.syncAllowance
+          validity: prevMeta[i]?.validity || 'O',
+          excludeFromPerformance: prevMeta[i]?.excludeFromPerformance ?? shouldAutoExcludePerf(r.paymentMethod, r.discount, r.category),
+          syncAllowance: !!prevMeta[i]?.syncAllowance
         }));
+      }
+
+      async function discoverAvailableFlashModels(apiKey) {
+        try {
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+          if (!r.ok) return [];
+          const d = await r.json();
+          const models = (d.models || [])
+            .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+            .map(m => String(m.name || '').replace(/^models\//, ''))
+            .filter(name =>
+              /^gemini-/.test(name) &&
+              /flash/i.test(name) &&
+              !/image|tts|live|audio|embedding|2\.0|2\.5|1\.5|1\.0/i.test(name)
+            );
+          models.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+          return models;
+        } catch {
+          return [];
+        }
+      }
+
+      async function callGeminiWithFallback(apiKey, preferredModel, payload) {
+        const staticCandidates = [
+          normalizeGeminiModel(preferredModel),
+          'gemini-3-flash-preview',
+          'gemini-3.8-flash',
+          'gemini-3.5-flash-lite',
+          'gemini-3.1-flash-lite'
+        ];
+        const tried = new Set();
+
+        async function tryModel(modelName) {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          let lastErr = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const resp = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            const json = await resp.json().catch(() => ({}));
+            if (resp.ok) return { ok: true, json, modelName };
+            const msg = json?.error?.message || `HTTP ${resp.status}`;
+            if ((resp.status === 429 || resp.status === 503) && attempt < 2) {
+              await new Promise(res => setTimeout(res, 1000 * Math.pow(2, attempt)));
+              continue;
+            }
+            const isModelUnavailable = resp.status === 404 || /no longer available|not found|not supported|deprecated/i.test(msg);
+            lastErr = { ok: false, isModelUnavailable, message: msg };
+            break;
+          }
+          return lastErr;
+        }
+
+        let lastErrorMsg = '모델 호출에 실패했습니다.';
+        for (const m of staticCandidates) {
+          if (!m || tried.has(m)) continue;
+          tried.add(m);
+          const res = await tryModel(m);
+          if (res.ok) return res;
+          lastErrorMsg = res.message;
+          if (!res.isModelUnavailable) throw new Error(lastErrorMsg);
+        }
+
+        // Dynamically query available Flash models on the user's API key if all static names returned 404
+        const discovered = await discoverAvailableFlashModels(apiKey);
+        for (const m of discovered) {
+          if (!m || tried.has(m)) continue;
+          tried.add(m);
+          const res = await tryModel(m);
+          if (res.ok) return res;
+          lastErrorMsg = res.message;
+          if (!res.isModelUnavailable) throw new Error(lastErrorMsg);
+        }
+
+        throw new Error(lastErrorMsg);
       }
 
       async function runAiParse() {
@@ -2750,8 +3035,6 @@
         render();
 
         try {
-          const model = state.settings.geminiModel || 'gemini-2.5-flash';
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
           const prompt = `당신은 한국 부부 가계부 입력 도우미입니다. 첨부된 카드사/은행 앱 캡처 이미지 또는 결제 문자에서 모든 거래 내역을 추출해 JSON 배열로만 반환하세요.
 규칙:
 - 현재 기준 연월은 ${ui.currentMonth} 입니다. 연도가 안 보이면 ${ui.currentMonth.slice(0, 4)}년을 사용하세요.
@@ -2792,13 +3075,11 @@
             }
           };
 
-          const resp = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          const json = await resp.json();
-          if (!resp.ok) throw new Error(json?.error?.message || `HTTP ${resp.status}`);
+          const { json, modelName } = await callGeminiWithFallback(apiKey, state.settings.geminiModel, payload);
+          if (state.settings.geminiModel !== modelName) {
+            state.settings.geminiModel = modelName;
+            persistState();
+          }
 
           const textOut = json?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
           const arr = JSON.parse(textOut);
@@ -2813,7 +3094,7 @@
               excludeFromPerformance: shouldAutoExcludePerf(r.paymentMethod, r.discount, r.category),
               syncAllowance: false
             }));
-            showToast(`${parsedRows.length}건 인식 완료! 중복 여부를 확인 후 등록하세요.`, 'success');
+            showToast(`${parsedRows.length}건 인식 완료! (${modelName})`, 'success');
           }
         } catch (err) {
           console.error('AI Parse Error:', err);
@@ -3167,10 +3448,15 @@
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input id="stGemKey" type="password" value="${esc(state.settings.geminiApiKey || '')}" placeholder="Gemini API 키 (AIzaSy...)" class="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200" />
                       <select id="stGemModel" class="px-2.5 py-2 rounded-lg border border-slate-200 bg-white font-semibold">
-                        <option value="gemini-2.5-flash" ${(state.settings.geminiModel || 'gemini-2.5-flash') === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash</option>
-                        <option value="gemini-2.0-flash" ${state.settings.geminiModel === 'gemini-2.0-flash' ? 'selected' : ''}>gemini-2.0-flash</option>
+                        ${(() => {
+                          const curModel = normalizeGeminiModel(state.settings.geminiModel);
+                          const presets = ['gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+                          if (!presets.includes(curModel)) presets.unshift(curModel);
+                          return presets.map(m => `<option value="${esc(m)}" ${curModel === m ? 'selected' : ''}>${esc(m)}${m === 'gemini-3-flash-preview' ? ' (기본)' : ''}</option>`).join('');
+                        })()}
                       </select>
                     </div>
+                    <div class="text-[11px] text-slate-400">선택한 모델이 만료되어도 인식 시 사용 가능한 최신 Flash 모델로 자동 전환됩니다.</div>
                     <button type="button" id="btnSaveGem" class="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-bold">API 키 저장</button>
                   </div>
 
@@ -3350,10 +3636,77 @@
     }
 
     /* =========================================================================
+       [16.5] MODAL 7: YEAR & MONTH QUICK PICKER
+       ========================================================================= */
+    function openMonthPickerModal() {
+      const root = document.getElementById('modalRoot');
+      let pickerYear = parseInt(ui.currentMonth.slice(0, 4), 10) || new Date().getFullYear();
+      const activeMonths = new Set([
+        ...state.transactions.map(t => t.month),
+        ...state.allowances.map(a => a.month)
+      ]);
+
+      function render() {
+        root.innerHTML = `
+          <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl shadow-xl w-full max-w-xs overflow-hidden animate-modal">
+              <div class="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <button type="button" id="mpPrevYear" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-600 font-bold flex items-center justify-center" aria-label="이전 연도">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+                </button>
+                <span class="text-base font-extrabold text-slate-900 tabular-nums">${pickerYear}년</span>
+                <button type="button" id="mpNextYear" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-600 font-bold flex items-center justify-center" aria-label="다음 연도">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                </button>
+              </div>
+              <div class="p-4 grid grid-cols-3 gap-2">
+                ${Array.from({ length: 12 }, (_, idx) => {
+                  const mNum = idx + 1;
+                  const ym = `${pickerYear}-${String(mNum).padStart(2, '0')}`;
+                  const isSelected = ym === ui.currentMonth;
+                  const hasData = activeMonths.has(ym);
+                  return `
+                    <button type="button" data-pick-ym="${ym}" class="relative py-2.5 rounded-xl text-sm font-bold tabular-nums transition ${isSelected ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700'}">
+                      ${mNum}월
+                      ${hasData ? `<span class="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : 'bg-indigo-500'}"></span>` : ''}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+              <div class="px-4 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs">
+                <button type="button" id="mpToday" class="font-bold text-indigo-600 hover:underline">이번 달로 이동</button>
+                <button type="button" id="mpClose" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-600">닫기</button>
+              </div>
+            </div>
+          </div>
+        `;
+
+        root.querySelector('#mpPrevYear').onclick = () => { pickerYear--; render(); };
+        root.querySelector('#mpNextYear').onclick = () => { pickerYear++; render(); };
+        root.querySelector('#mpClose').onclick = closeModal;
+        root.querySelector('#mpToday').onclick = () => {
+          const d = new Date();
+          ui.currentMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+          closeModal();
+          renderApp();
+        };
+        root.querySelectorAll('[data-pick-ym]').forEach(b => {
+          b.onclick = () => {
+            ui.currentMonth = b.dataset.pickYm;
+            closeModal();
+            renderApp();
+          };
+        });
+      }
+      render();
+    }
+
+    /* =========================================================================
        [17] GLOBAL EVENT BINDINGS & INIT
        ========================================================================= */
     bindClick('btnPrevMonth', () => { ui.currentMonth = shiftMonth(ui.currentMonth, -1); renderApp(); });
     bindClick('btnNextMonth', () => { ui.currentMonth = shiftMonth(ui.currentMonth, 1); renderApp(); });
+    bindClick('currentMonthLabel', openMonthPickerModal);
     bindClick('btnQuickAddDesktop', () => openTxModal());
     bindClick('btnQuickAddMobile', () => openTxModal());
     bindClick('btnOpenCapture', openCaptureModal);
