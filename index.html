@@ -296,7 +296,7 @@
       ledgerViewMode: 'list',
       ledgerSearch: '',
       checklistEditOwner: null,
-      checklistCollapsed: false,
+      checklistCollapsed: true,
       fbStatus: 'local',
       fbUserEmail: '',
       lastSyncTime: '',
@@ -1449,7 +1449,9 @@
 
         resultsWrap.querySelectorAll('[data-chk-edit]').forEach(b => {
           b.onclick = () => {
-            ui.checklistEditOwner = ui.checklistEditOwner === b.dataset.chkEdit ? null : b.dataset.chkEdit;
+            const nextEdit = ui.checklistEditOwner === b.dataset.chkEdit ? null : b.dataset.chkEdit;
+            ui.checklistEditOwner = nextEdit;
+            if (nextEdit) ui.checklistCollapsed = false;
             renderLedgerResults();
           };
         });
